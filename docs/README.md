@@ -2,7 +2,7 @@
 
 Real-time chat with rooms, persistent history and JWT authentication.
 
-![screenshot](docs/screenshot.png)
+![Chat app with rooms sidebar](docs/screenshot.png)
 
 ## Features
 - Live messaging with Socket.io
