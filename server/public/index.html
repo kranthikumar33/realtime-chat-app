@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8" />
+  <title>Chat test</title>
+</head>
+<body>
+  <h3>Chat test</h3>
+  <input id="name" placeholder="your name" />
+  <input id="room" placeholder="room" value="general" />
+  <button onclick="join()">Join</button>
+  <ul id="msgs"></ul>
+  <input id="text" placeholder="type a message" />
+  <button onclick="send()">Send</button>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script>
+    const socket = io();
+    const msgs = document.getElementById("msgs");
+    const add = (t) => {
+      const li = document.createElement("li");
+      li.textContent = t;
+      msgs.appendChild(li);
+    };
+
+    socket.on("history", (list) => list.forEach((m) => add(m.user + ": " + m.text)));
+    socket.on("message", (m) => add(m.user + ": " + m.text));
+    socket.on("system", (t) => add("*** " + t));
+
+    function join() {
+      const username = document.getElementById("name").value.trim();
+      const roomName = document.getElementById("room").value.trim();
+      if (!username || !roomName) return alert("Enter a name and a room");
+      socket.emit("join", roomName, username);
+    }
+    function send() {
+      const input = document.getElementById("text");
+      socket.emit("message", input.value);
+      input.value = "";
+    }
+  </script>
+</body>
+</html>
