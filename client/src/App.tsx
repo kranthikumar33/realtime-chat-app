@@ -24,6 +24,8 @@ export default function App() {
   const socketRef = useRef<Socket | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
 
+  const [rooms, setRooms] = useState<string[]>([]);
+  const [newRoom, setNewRoom] = useState("");
   // Connect to the server whenever we have a token
   useEffect(() => {
     if (!token) return;
@@ -39,7 +41,7 @@ export default function App() {
     socket.on("system", (t: string) =>
       setMessages((prev) => [...prev, { user: "", text: t, system: true }])
     );
-
+    socket.on("rooms", (list: string[]) => setRooms(list));
     return () => {
       socket.disconnect();
     };
@@ -82,10 +84,11 @@ export default function App() {
     localStorage.removeItem("room");
   }
 
-  function join() {
-  if (!room.trim()) return;
-  const name = room.trim();
+  function join(target: string) {
+  const name = target.trim();
+  if (!name) return;
   localStorage.setItem("room", name);
+  setRoom(name);
   setMessages([]);
   socketRef.current?.emit("join", name);
   setJoined(true);
@@ -132,51 +135,70 @@ export default function App() {
   }
 
   // Screen 2: pick a room
-  if (!joined) {
-    return (
-      <div className="join">
-        <h2>Hi, {username}</h2>
-        <input
-          placeholder="Room"
-          value={room}
-          onChange={(e) => setRoom(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && join()}
-        />
-        <button onClick={join}>Join room</button>
-        <button className="link" onClick={logout}>Log out</button>
-      </div>
-    );
-  }
-
-  // Screen 3: the chat
+    // Screen 2: sidebar + chat
   return (
-    <div className="chat">
-      <header>
-        <span># {room}</span>
-        <button className="link" onClick={logout}>Log out</button>
-      </header>
-      <div className="messages">
-        {messages.map((m, i) =>
-          m.system ? (
-            <div key={i} className="system">{m.text}</div>
-          ) : (
-            <div key={i} className={m.user === username ? "msg mine" : "msg"}>
-              <span className="who">{m.user}</span>
-              {m.text}
-            </div>
-          )
-        )}
-        <div ref={bottomRef} />
-      </div>
-      <div className="composer">
+    <div className="app">
+      <aside className="sidebar">
+        <div className="me">
+          <span>{username}</span>
+          <button className="link" onClick={logout}>Log out</button>
+        </div>
+        <div className="rooms">
+          {rooms.map((r) => (
+            <button
+              key={r}
+              className={joined && r === room ? "room active" : "room"}
+              onClick={() => join(r)}
+            >
+              # {r}
+            </button>
+          ))}
+        </div>
         <input
-          placeholder="Type a message"
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && send()}
+          className="newroom"
+          placeholder="New room + Enter"
+          value={newRoom}
+          onChange={(e) => setNewRoom(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              join(newRoom);
+              setNewRoom("");
+            }
+          }}
         />
-        <button onClick={send}>Send</button>
-      </div>
+      </aside>
+
+      <main className="chat">
+        {!joined ? (
+          <div className="empty">Pick a room on the left</div>
+        ) : (
+          <>
+            <header># {room}</header>
+            <div className="messages">
+              {messages.map((m, i) =>
+                m.system ? (
+                  <div key={i} className="system">{m.text}</div>
+                ) : (
+                  <div key={i} className={m.user === username ? "msg mine" : "msg"}>
+                    <span className="who">{m.user}</span>
+                    {m.text}
+                  </div>
+                )
+              )}
+              <div ref={bottomRef} />
+            </div>
+            <div className="composer">
+              <input
+                placeholder="Type a message"
+                value={text}
+                onChange={(e) => setText(e.target.value)}
+                onKeyDown={(e) => e.key === "Enter" && send()}
+              />
+              <button onClick={send}>Send</button>
+            </div>
+          </>
+        )}
+      </main>
     </div>
   );
 }

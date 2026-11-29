@@ -65,6 +65,10 @@ app.post("/login", async (req, res) => {
 const server = http.createServer(app);
 const io = new Server(server, { cors: { origin: "*" } });
 
+async function roomNames() {
+  const rooms = await prisma.room.findMany({ orderBy: { name: "asc" } });
+  return rooms.map((r) => r.name);
+}
 // The gate: check the wristband before allowing any socket connection
 io.use((socket, next) => {
   try {
@@ -79,6 +83,7 @@ io.use((socket, next) => {
 });
 
 io.on("connection", (socket) => {
+  roomNames().then((names) => socket.emit("rooms", names));
   socket.on("join", async (roomName: string) => {
     if (typeof roomName !== "string" || !roomName.trim()) return;
 
@@ -92,6 +97,7 @@ io.on("connection", (socket) => {
     socket.data.roomName = room.name;
     if (socket.data.roomName) socket.leave(socket.data.roomName);
     socket.join(room.name);
+    io.emit("rooms", await roomNames());
 
     const history = await prisma.message.findMany({
       where: { roomId: room.id },
