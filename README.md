@@ -1,5 +1,6 @@
 # Realtime Chat App
-
+**Live demo:** https://realtime-chat-client-qpf6.onrender.com
+> Hosted on free tiers, so the first load after a quiet period can take up to a minute while the server wakes up.
 Real-time chat with rooms, persistent history and JWT authentication.
 
 ![Chat app with rooms sidebar](docs/screenshot.png)
