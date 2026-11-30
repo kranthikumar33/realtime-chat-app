@@ -5,6 +5,24 @@ import "./App.css";
 const API = import.meta.env.VITE_API_URL ?? "http://localhost:4000";
 
 type Msg = { user: string; text: string; system?: boolean };
+type Person = { id: number; username: string };
+type Target =
+  | { type: "room"; name: string }
+  | { type: "dm"; id: number; username: string };
+
+function loadTarget(): Target | null {
+  try {
+    const raw = localStorage.getItem("target");
+    return raw ? (JSON.parse(raw) as Target) : null;
+  } catch {
+    return null;
+  }
+}
+
+function emitJoin(socket: Socket, t: Target) {
+  if (t.type === "room") socket.emit("join", t.name);
+  else socket.emit("joinDm", t.id);
+}
 
 export default function App() {
   const [token, setToken] = useState(localStorage.getItem("token") ?? "");
@@ -17,34 +35,49 @@ export default function App() {
   const [error, setError] = useState("");
 
   // chat
-  const [room, setRoom] = useState(localStorage.getItem("room") ?? "general");
-  const [joined, setJoined] = useState(!!localStorage.getItem("room"));
+  const [target, setTarget] = useState<Target | null>(loadTarget());
+  const [rooms, setRooms] = useState<string[]>([]);
+  const [people, setPeople] = useState<Person[]>([]);
+  const [newRoom, setNewRoom] = useState("");
   const [messages, setMessages] = useState<Msg[]>([]);
   const [text, setText] = useState("");
   const socketRef = useRef<Socket | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
 
-  const [rooms, setRooms] = useState<string[]>([]);
-  const [newRoom, setNewRoom] = useState("");
   // Connect to the server whenever we have a token
   useEffect(() => {
     if (!token) return;
     const socket = io(API, { auth: { token } });
     socketRef.current = socket;
+
     socket.on("connect", () => {
-  const saved = localStorage.getItem("room");
-  if (saved) socket.emit("join", saved);
-});
+      const saved = loadTarget();
+      if (saved) emitJoin(socket, saved);
+    });
     socket.on("connect_error", () => logout()); // bad or expired token
+    socket.on("rooms", (list: string[]) => setRooms(list));
     socket.on("history", (list: Msg[]) => setMessages(list));
     socket.on("message", (m: Msg) => setMessages((prev) => [...prev, m]));
     socket.on("system", (t: string) =>
       setMessages((prev) => [...prev, { user: "", text: t, system: true }])
     );
-    socket.on("rooms", (list: string[]) => setRooms(list));
+
     return () => {
       socket.disconnect();
     };
+  }, [token]);
+
+  // Load the list of people, and refresh it every 10 seconds
+  useEffect(() => {
+    if (!token) return;
+    const load = () =>
+      fetch(`${API}/users`, { headers: { Authorization: `Bearer ${token}` } })
+        .then((r) => (r.ok ? r.json() : []))
+        .then((list: Person[]) => setPeople(list))
+        .catch(() => {});
+    load();
+    const id = setInterval(load, 10000);
+    return () => clearInterval(id);
   }, [token]);
 
   useEffect(() => {
@@ -70,29 +103,27 @@ export default function App() {
       setToken(data.token);
       setFormPass("");
     } catch {
-      setError("Can't reach the server. Is it running on port 4000?");
+      setError("Can't reach the server. It may be waking up, try again in a minute.");
     }
   }
 
   function logout() {
     localStorage.removeItem("token");
     localStorage.removeItem("username");
+    localStorage.removeItem("target");
     setToken("");
     setUsername("");
-    setJoined(false);
+    setTarget(null);
     setMessages([]);
-    localStorage.removeItem("room");
+    setPeople([]);
   }
 
-  function join(target: string) {
-  const name = target.trim();
-  if (!name) return;
-  localStorage.setItem("room", name);
-  setRoom(name);
-  setMessages([]);
-  socketRef.current?.emit("join", name);
-  setJoined(true);
-}
+  function open(t: Target) {
+    localStorage.setItem("target", JSON.stringify(t));
+    setTarget(t);
+    setMessages([]);
+    if (socketRef.current) emitJoin(socketRef.current, t);
+  }
 
   function send() {
     if (!text.trim()) return;
@@ -134,8 +165,13 @@ export default function App() {
     );
   }
 
-  // Screen 2: pick a room
-    // Screen 2: sidebar + chat
+  const title = !target
+    ? ""
+    : target.type === "room"
+    ? `# ${target.name}`
+    : `@ ${target.username}`;
+
+  // Screen 2: sidebar + chat
   return (
     <div className="app">
       <aside className="sidebar">
@@ -143,12 +179,16 @@ export default function App() {
           <span>{username}</span>
           <button className="link" onClick={logout}>Log out</button>
         </div>
+
+        <div className="section">Rooms</div>
         <div className="rooms">
           {rooms.map((r) => (
             <button
               key={r}
-              className={joined && r === room ? "room active" : "room"}
-              onClick={() => join(r)}
+              className={
+                target?.type === "room" && target.name === r ? "room active" : "room"
+              }
+              onClick={() => open({ type: "room", name: r })}
             >
               # {r}
             </button>
@@ -160,20 +200,37 @@ export default function App() {
           value={newRoom}
           onChange={(e) => setNewRoom(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter") {
-              join(newRoom);
+            const name = newRoom.trim();
+            if (e.key === "Enter" && name && !name.startsWith("dm:")) {
+              open({ type: "room", name });
               setNewRoom("");
             }
           }}
         />
+
+        <div className="section">People</div>
+        <div className="rooms">
+          {people.length === 0 && <div className="hint">No other users yet</div>}
+          {people.map((p) => (
+            <button
+              key={p.id}
+              className={
+                target?.type === "dm" && target.id === p.id ? "room active" : "room"
+              }
+              onClick={() => open({ type: "dm", id: p.id, username: p.username })}
+            >
+              @ {p.username}
+            </button>
+          ))}
+        </div>
       </aside>
 
       <main className="chat">
-        {!joined ? (
-          <div className="empty">Pick a room on the left</div>
+        {!target ? (
+          <div className="empty">Pick a room or a person on the left</div>
         ) : (
           <>
-            <header># {room}</header>
+            <header>{title}</header>
             <div className="messages">
               {messages.map((m, i) =>
                 m.system ? (

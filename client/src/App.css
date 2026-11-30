@@ -27,3 +27,5 @@ button.room:hover { background: #222; }
 button.room.active { background: #2563eb; color: white; }
 .app .chat { flex: 1; max-width: none; margin: 0; }
 .empty { margin: auto; opacity: 0.5; }
+.section { font-size: 11px; text-transform: uppercase; opacity: 0.5; letter-spacing: 0.05em; }
+.hint { font-size: 12px; opacity: 0.5; padding: 4px; }

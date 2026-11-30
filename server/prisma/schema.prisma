@@ -17,6 +17,7 @@ model User {
 model Room {
   id       Int       @id @default(autoincrement())
   name     String    @unique
+  isDirect Boolean   @default(false)
   messages Message[]
 }
 

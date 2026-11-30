@@ -4,7 +4,7 @@ import cors from "cors";
 import path from "path";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
-import { Server } from "socket.io";
+import { Server, Socket } from "socket.io";
 import { PrismaClient } from "@prisma/client";
 
 const secret = process.env.JWT_SECRET;
@@ -17,10 +17,20 @@ app.use(cors());
 app.use(express.json());
 app.use(express.static(path.join(__dirname, "../public")));
 
+type TokenPayload = { userId: number; username: string };
+
 function makeToken(user: { id: number; username: string }) {
   return jwt.sign({ userId: user.id, username: user.username }, JWT_SECRET, {
     expiresIn: "7d",
   });
+}
+
+function readToken(token: unknown): TokenPayload | null {
+  try {
+    return jwt.verify(String(token), JWT_SECRET) as TokenPayload;
+  } catch {
+    return null;
+  }
 }
 
 // Sign up
@@ -62,55 +72,102 @@ app.post("/login", async (req, res) => {
   res.json({ token: makeToken(user), username: user.username });
 });
 
+// People you can message (everyone except you)
+app.get("/users", async (req, res) => {
+  const header = req.headers.authorization ?? "";
+  const me = readToken(header.startsWith("Bearer ") ? header.slice(7) : "");
+  if (!me) {
+    res.status(401).json({ error: "unauthorized" });
+    return;
+  }
+  const users = await prisma.user.findMany({
+    where: { id: { not: me.userId } },
+    select: { id: true, username: true },
+    orderBy: { username: "asc" },
+  });
+  res.json(users);
+});
+
 const server = http.createServer(app);
 const io = new Server(server, { cors: { origin: "*" } });
 
-async function roomNames() {
-  const rooms = await prisma.room.findMany({ orderBy: { name: "asc" } });
-  return rooms.map((r) => r.name);
-}
 // The gate: check the wristband before allowing any socket connection
 io.use((socket, next) => {
-  try {
-    const token = socket.handshake.auth?.token;
-    const payload = jwt.verify(token, JWT_SECRET) as { userId: number; username: string };
-    socket.data.userId = payload.userId;
-    socket.data.username = payload.username;
-    next();
-  } catch {
-    next(new Error("unauthorized"));
-  }
+  const payload = readToken(socket.handshake.auth?.token);
+  if (!payload) return next(new Error("unauthorized"));
+  socket.data.userId = payload.userId;
+  socket.data.username = payload.username;
+  next();
 });
+
+// Public rooms only: DM rooms are hidden from this list
+async function roomNames() {
+  const rooms = await prisma.room.findMany({
+    where: { isDirect: false },
+    orderBy: { name: "asc" },
+  });
+  return rooms.map((r) => r.name);
+}
+
+// Move a socket into a room (leaving the old one first) and send its history
+async function enterRoom(
+  socket: Socket,
+  room: { id: number; name: string },
+  announce: boolean
+) {
+  if (socket.data.roomName) socket.leave(socket.data.roomName);
+  socket.data.roomId = room.id;
+  socket.data.roomName = room.name;
+  socket.join(room.name);
+
+  const history = await prisma.message.findMany({
+    where: { roomId: room.id },
+    orderBy: { createdAt: "asc" },
+    take: 50,
+    include: { user: true },
+  });
+  socket.emit(
+    "history",
+    history.map((m) => ({ user: m.user.username, text: m.text }))
+  );
+
+  if (announce) {
+    io.to(room.name).emit("system", `${socket.data.username} joined ${room.name}`);
+    io.emit("rooms", await roomNames());
+  }
+}
 
 io.on("connection", (socket) => {
   roomNames().then((names) => socket.emit("rooms", names));
+
+  // Public room
   socket.on("join", async (roomName: string) => {
-    if (typeof roomName !== "string" || !roomName.trim()) return;
+    if (typeof roomName !== "string") return;
+    const name = roomName.trim();
+    if (!name || name.startsWith("dm:")) return; // DM rooms can't be joined by name
 
     const room = await prisma.room.upsert({
-      where: { name: roomName.trim() },
+      where: { name },
       update: {},
-      create: { name: roomName.trim() },
+      create: { name },
     });
+    await enterRoom(socket, room, true);
+  });
 
-    socket.data.roomId = room.id;
-    socket.data.roomName = room.name;
-    if (socket.data.roomName) socket.leave(socket.data.roomName);
-    socket.join(room.name);
-    io.emit("rooms", await roomNames());
+  // Private 1-to-1 chat: the room name is built from verified IDs
+  socket.on("joinDm", async (otherId: number) => {
+    if (!Number.isInteger(otherId) || otherId === socket.data.userId) return;
+    const other = await prisma.user.findUnique({ where: { id: otherId } });
+    if (!other) return;
 
-    const history = await prisma.message.findMany({
-      where: { roomId: room.id },
-      orderBy: { createdAt: "asc" },
-      take: 50,
-      include: { user: true },
+    const [a, b] = [socket.data.userId as number, otherId].sort((x, y) => x - y);
+    const name = `dm:${a}:${b}`;
+    const room = await prisma.room.upsert({
+      where: { name },
+      update: {},
+      create: { name, isDirect: true },
     });
-    socket.emit(
-      "history",
-      history.map((m) => ({ user: m.user.username, text: m.text }))
-    );
-
-    io.to(room.name).emit("system", `${socket.data.username} joined ${room.name}`);
+    await enterRoom(socket, room, false);
   });
 
   socket.on("message", async (text: string) => {
