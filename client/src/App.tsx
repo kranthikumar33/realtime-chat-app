@@ -287,6 +287,7 @@ export default function App() {
             <div className="composer">
               <input
                 placeholder="Type a message"
+                maxLength={1000}
                 value={text}
                 onChange={(e) => setText(e.target.value)}
                 onKeyDown={(e) => e.key === "Enter" && send()}

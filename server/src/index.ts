@@ -10,10 +10,11 @@ import { PrismaClient } from "@prisma/client";
 const secret = process.env.JWT_SECRET;
 if (!secret) throw new Error("JWT_SECRET is missing in .env");
 const JWT_SECRET: string = secret;
+const CLIENT_URL = process.env.CLIENT_URL; // set on Render, left empty locally
 
 const prisma = new PrismaClient();
 const app = express();
-app.use(cors());
+app.use(cors(CLIENT_URL ? { origin: CLIENT_URL } : undefined));
 app.use(express.json());
 app.use(express.static(path.join(__dirname, "../public")));
 
@@ -95,7 +96,7 @@ app.get("/users", async (req, res) => {
 });
 
 const server = http.createServer(app);
-const io = new Server(server, { cors: { origin: "*" } });
+const io = new Server(server, { cors: { origin: CLIENT_URL ?? "*" } });
 
 // The gate: check the wristband before allowing any socket connection
 io.use((socket, next) => {
@@ -239,7 +240,7 @@ io.on("connection", (socket) => {
 
   socket.on("message", async (text: string) => {
     if (!socket.data.roomId || typeof text !== "string" || !text.trim()) return;
-
+    if (text.length > 1000) return; // ignore huge messages
     await prisma.message.create({
       data: { text, userId: socket.data.userId, roomId: socket.data.roomId },
     });
