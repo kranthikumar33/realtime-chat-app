@@ -29,3 +29,12 @@ button.room.active { background: #2563eb; color: white; }
 .empty { margin: auto; opacity: 0.5; }
 .section { font-size: 11px; text-transform: uppercase; opacity: 0.5; letter-spacing: 0.05em; }
 .hint { font-size: 12px; opacity: 0.5; padding: 4px; }
+
+.badge {
+  background: #e53935;
+  color: #fff;
+  border-radius: 999px;
+  padding: 0 7px;
+  font-size: 12px;
+  margin-left: 8px;
+}

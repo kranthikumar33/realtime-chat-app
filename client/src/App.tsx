@@ -26,7 +26,9 @@ function emitJoin(socket: Socket, t: Target) {
 
 export default function App() {
   const [token, setToken] = useState(localStorage.getItem("token") ?? "");
-  const [username, setUsername] = useState(localStorage.getItem("username") ?? "");
+  const [username, setUsername] = useState(
+    localStorage.getItem("username") ?? "",
+  );
 
   // login form
   const [formUser, setFormUser] = useState("");
@@ -43,7 +45,13 @@ export default function App() {
   const [text, setText] = useState("");
   const socketRef = useRef<Socket | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
+  const [unread, setUnread] = useState<Record<number, number>>({});
+  const targetRef = useRef<Target | null>(target);
 
+  // Keep a copy of the current chat that the socket listeners can read
+  useEffect(() => {
+    targetRef.current = target;
+  }, [target]);
   // Connect to the server whenever we have a token
   useEffect(() => {
     if (!token) return;
@@ -59,9 +67,13 @@ export default function App() {
     socket.on("history", (list: Msg[]) => setMessages(list));
     socket.on("message", (m: Msg) => setMessages((prev) => [...prev, m]));
     socket.on("system", (t: string) =>
-      setMessages((prev) => [...prev, { user: "", text: t, system: true }])
+      setMessages((prev) => [...prev, { user: "", text: t, system: true }]),
     );
-
+    socket.on("dmNotify", ({ fromId }: { fromId: number }) => {
+      const t = targetRef.current;
+      if (t?.type === "dm" && t.id === fromId) return; // already looking at it
+      setUnread((prev) => ({ ...prev, [fromId]: (prev[fromId] ?? 0) + 1 }));
+    });
     return () => {
       socket.disconnect();
     };
@@ -103,7 +115,9 @@ export default function App() {
       setToken(data.token);
       setFormPass("");
     } catch {
-      setError("Can't reach the server. It may be waking up, try again in a minute.");
+      setError(
+        "Can't reach the server. It may be waking up, try again in a minute.",
+      );
     }
   }
 
@@ -116,11 +130,13 @@ export default function App() {
     setTarget(null);
     setMessages([]);
     setPeople([]);
+    setUnread({});
   }
 
   function open(t: Target) {
     localStorage.setItem("target", JSON.stringify(t));
     setTarget(t);
+    if (t.type === "dm") setUnread((prev) => ({ ...prev, [t.id]: 0 }));
     setMessages([]);
     if (socketRef.current) emitJoin(socketRef.current, t);
   }
@@ -168,8 +184,8 @@ export default function App() {
   const title = !target
     ? ""
     : target.type === "room"
-    ? `# ${target.name}`
-    : `@ ${target.username}`;
+      ? `# ${target.name}`
+      : `@ ${target.username}`;
 
   // Screen 2: sidebar + chat
   return (
@@ -177,7 +193,9 @@ export default function App() {
       <aside className="sidebar">
         <div className="me">
           <span>{username}</span>
-          <button className="link" onClick={logout}>Log out</button>
+          <button className="link" onClick={logout}>
+            Log out
+          </button>
         </div>
 
         <div className="section">Rooms</div>
@@ -186,7 +204,9 @@ export default function App() {
             <button
               key={r}
               className={
-                target?.type === "room" && target.name === r ? "room active" : "room"
+                target?.type === "room" && target.name === r
+                  ? "room active"
+                  : "room"
               }
               onClick={() => open({ type: "room", name: r })}
             >
@@ -210,16 +230,25 @@ export default function App() {
 
         <div className="section">People</div>
         <div className="rooms">
-          {people.length === 0 && <div className="hint">No other users yet</div>}
+          {people.length === 0 && (
+            <div className="hint">No other users yet</div>
+          )}
           {people.map((p) => (
             <button
               key={p.id}
               className={
-                target?.type === "dm" && target.id === p.id ? "room active" : "room"
+                target?.type === "dm" && target.id === p.id
+                  ? "room active"
+                  : "room"
               }
-              onClick={() => open({ type: "dm", id: p.id, username: p.username })}
+              onClick={() =>
+                open({ type: "dm", id: p.id, username: p.username })
+              }
             >
               @ {p.username}
+              {(unread[p.id] ?? 0) > 0 && (
+                <span className="badge">{unread[p.id]}</span>
+              )}
             </button>
           ))}
         </div>
@@ -234,13 +263,18 @@ export default function App() {
             <div className="messages">
               {messages.map((m, i) =>
                 m.system ? (
-                  <div key={i} className="system">{m.text}</div>
+                  <div key={i} className="system">
+                    {m.text}
+                  </div>
                 ) : (
-                  <div key={i} className={m.user === username ? "msg mine" : "msg"}>
+                  <div
+                    key={i}
+                    className={m.user === username ? "msg mine" : "msg"}
+                  >
                     <span className="who">{m.user}</span>
                     {m.text}
                   </div>
-                )
+                ),
               )}
               <div ref={bottomRef} />
             </div>

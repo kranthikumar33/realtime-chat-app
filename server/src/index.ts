@@ -138,13 +138,14 @@ async function enterRoom(
 }
 
 io.on("connection", (socket) => {
+  socket.join(`user:${socket.data.userId}`);
   roomNames().then((names) => socket.emit("rooms", names));
 
   // Public room
   socket.on("join", async (roomName: string) => {
     if (typeof roomName !== "string") return;
     const name = roomName.trim();
-    if (!name || name.startsWith("dm:")) return; // DM rooms can't be joined by name
+    if (!name || name.startsWith("dm:") || name.startsWith("user:")) return; // DM rooms can't be joined by name
 
     const room = await prisma.room.upsert({
       where: { name },
@@ -181,6 +182,12 @@ io.on("connection", (socket) => {
       user: socket.data.username,
       text,
     });
+        // Tell the other person about the new private message
+    if (socket.data.roomName.startsWith("dm:")) {
+      const [, a, b] = socket.data.roomName.split(":");
+      const otherId = Number(a) === socket.data.userId ? Number(b) : Number(a);
+      io.to(`user:${otherId}`).emit("dmNotify", { fromId: socket.data.userId });
+    }
   });
 });
 
