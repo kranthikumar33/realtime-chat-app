@@ -42,7 +42,9 @@ app.post("/register", async (req, res) => {
     username.trim().length < 3 ||
     password.length < 6
   ) {
-    res.status(400).json({ error: "Username min 3 chars, password min 6 chars" });
+    res
+      .status(400)
+      .json({ error: "Username min 3 chars, password min 6 chars" });
     return;
   }
   const name = username.trim();
@@ -52,7 +54,9 @@ app.post("/register", async (req, res) => {
     return;
   }
   const passwordHash = await bcrypt.hash(password, 10);
-  const user = await prisma.user.create({ data: { username: name, passwordHash } });
+  const user = await prisma.user.create({
+    data: { username: name, passwordHash },
+  });
   res.json({ token: makeToken(user), username: user.username });
 });
 
@@ -63,7 +67,9 @@ app.post("/login", async (req, res) => {
     res.status(400).json({ error: "Username and password required" });
     return;
   }
-  const user = await prisma.user.findUnique({ where: { username: username.trim() } });
+  const user = await prisma.user.findUnique({
+    where: { username: username.trim() },
+  });
   const ok = user && (await bcrypt.compare(password, user.passwordHash));
   if (!user || !ok) {
     res.status(401).json({ error: "Wrong username or password" });
@@ -109,16 +115,62 @@ async function roomNames() {
   return rooms.map((r) => r.name);
 }
 
+// Remember that this user has now read everything in this room
+async function markRead(userId: number, roomId: number) {
+  await prisma.roomRead.upsert({
+    where: { userId_roomId: { userId, roomId } },
+    update: { lastReadAt: new Date() },
+    create: { userId, roomId },
+  });
+}
+
+// For each person who sent me unread messages: how many
+async function unreadCounts(userId: number) {
+  const rooms = await prisma.room.findMany({
+    where: {
+      isDirect: true,
+      OR: [
+        { name: { startsWith: `dm:${userId}:` } },
+        { name: { endsWith: `:${userId}` } },
+      ],
+    },
+  });
+  const result: Record<number, number> = {};
+  for (const room of rooms) {
+    const [, a, b] = room.name.split(":");
+    const otherId = Number(a) === userId ? Number(b) : Number(a);
+    const read = await prisma.roomRead.findUnique({
+      where: { userId_roomId: { userId, roomId: room.id } },
+    });
+    const count = await prisma.message.count({
+      where: {
+        roomId: room.id,
+        userId: { not: userId },
+        ...(read ? { createdAt: { gt: read.lastReadAt } } : {}),
+      },
+    });
+    if (count > 0) result[otherId] = count;
+  }
+  return result;
+}
+
 // Move a socket into a room (leaving the old one first) and send its history
 async function enterRoom(
   socket: Socket,
   room: { id: number; name: string },
-  announce: boolean
+  announce: boolean,
 ) {
-  if (socket.data.roomName) socket.leave(socket.data.roomName);
+  if (socket.data.roomName) {
+    // Leaving a private chat counts as having read it
+    if (socket.data.roomName.startsWith("dm:")) {
+      await markRead(socket.data.userId, socket.data.roomId);
+    }
+    socket.leave(socket.data.roomName);
+  }
   socket.data.roomId = room.id;
   socket.data.roomName = room.name;
   socket.join(room.name);
+  if (room.name.startsWith("dm:")) await markRead(socket.data.userId, room.id);
 
   const history = await prisma.message.findMany({
     where: { roomId: room.id },
@@ -128,11 +180,14 @@ async function enterRoom(
   });
   socket.emit(
     "history",
-    history.map((m) => ({ user: m.user.username, text: m.text }))
+    history.map((m) => ({ user: m.user.username, text: m.text })),
   );
 
   if (announce) {
-    io.to(room.name).emit("system", `${socket.data.username} joined ${room.name}`);
+    io.to(room.name).emit(
+      "system",
+      `${socket.data.username} joined ${room.name}`,
+    );
     io.emit("rooms", await roomNames());
   }
 }
@@ -140,6 +195,15 @@ async function enterRoom(
 io.on("connection", (socket) => {
   socket.join(`user:${socket.data.userId}`);
   roomNames().then((names) => socket.emit("rooms", names));
+  unreadCounts(socket.data.userId).then((counts) =>
+    socket.emit("unread", counts),
+  );
+
+  socket.on("disconnect", async () => {
+    if (socket.data.roomName?.startsWith("dm:")) {
+      await markRead(socket.data.userId, socket.data.roomId);
+    }
+  });
 
   // Public room
   socket.on("join", async (roomName: string) => {
@@ -161,7 +225,9 @@ io.on("connection", (socket) => {
     const other = await prisma.user.findUnique({ where: { id: otherId } });
     if (!other) return;
 
-    const [a, b] = [socket.data.userId as number, otherId].sort((x, y) => x - y);
+    const [a, b] = [socket.data.userId as number, otherId].sort(
+      (x, y) => x - y,
+    );
     const name = `dm:${a}:${b}`;
     const room = await prisma.room.upsert({
       where: { name },
@@ -182,7 +248,7 @@ io.on("connection", (socket) => {
       user: socket.data.username,
       text,
     });
-        // Tell the other person about the new private message
+    // Tell the other person about the new private message
     if (socket.data.roomName.startsWith("dm:")) {
       const [, a, b] = socket.data.roomName.split(":");
       const otherId = Number(a) === socket.data.userId ? Number(b) : Number(a);

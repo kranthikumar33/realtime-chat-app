@@ -12,6 +12,7 @@ model User {
   passwordHash String
   createdAt    DateTime  @default(now())
   messages     Message[]
+  reads        RoomRead[]
 }
 
 model Room {
@@ -19,6 +20,7 @@ model Room {
   name     String    @unique
   isDirect Boolean   @default(false)
   messages Message[]
+  reads        RoomRead[]
 }
 
 model Message {
@@ -29,4 +31,14 @@ model Message {
   userId    Int
   room      Room     @relation(fields: [roomId], references: [id])
   roomId    Int
+}
+
+model RoomRead {
+  userId     Int
+  roomId     Int
+  lastReadAt DateTime @default(now())
+  user       User     @relation(fields: [userId], references: [id])
+  room       Room     @relation(fields: [roomId], references: [id])
+
+  @@id([userId, roomId])
 }

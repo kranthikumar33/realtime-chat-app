@@ -74,6 +74,12 @@ export default function App() {
       if (t?.type === "dm" && t.id === fromId) return; // already looking at it
       setUnread((prev) => ({ ...prev, [fromId]: (prev[fromId] ?? 0) + 1 }));
     });
+    socket.on("unread", (counts: Record<number, number>) => {
+      const next = { ...counts };
+      const t = targetRef.current;
+      if (t?.type === "dm") delete next[t.id]; // the chat I have open isn't unread
+      setUnread(next);
+    });
     return () => {
       socket.disconnect();
     };
