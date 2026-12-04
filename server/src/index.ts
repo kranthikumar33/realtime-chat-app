@@ -177,7 +177,7 @@ async function enterRoom(
     await prisma.message.findMany({
       where: { roomId: room.id },
       orderBy: { createdAt: "desc" },
-      take: 3,
+      take: 50,
       include: { user: true },
     })
   ).reverse();
