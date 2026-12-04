@@ -173,12 +173,14 @@ async function enterRoom(
   socket.join(room.name);
   if (room.name.startsWith("dm:")) await markRead(socket.data.userId, room.id);
 
-  const history = await prisma.message.findMany({
-    where: { roomId: room.id },
-    orderBy: { createdAt: "asc" },
-    take: 50,
-    include: { user: true },
-  });
+    const history = (
+    await prisma.message.findMany({
+      where: { roomId: room.id },
+      orderBy: { createdAt: "desc" },
+      take: 3,
+      include: { user: true },
+    })
+  ).reverse();
   socket.emit(
     "history",
     history.map((m) => ({ user: m.user.username, text: m.text })),
